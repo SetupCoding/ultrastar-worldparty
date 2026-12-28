@@ -28,6 +28,8 @@ interface
 {$I switches.inc}
 
 uses
+  Classes,
+  UIni,
   UMenu,
   UMusic,
   USong,
@@ -46,9 +48,14 @@ type
       CurrentVideo: IVideo;
       VideoTime: real; //for the fade between cover and video
       DefaultCover: TTexture;
-      CoverStatic, ArtistText, TitleText, DetailsText: integer;
+      SungSongs: TStringList; //only filled if its filter is enabled
+      FittingSongs: integer; //number of songs that fit the filters
+      CoverStatic, ArtistText, TitleText, DetailsText, CountText: integer;
+      FilterButtons, FilterOnStatics, FilterOffStatics: array[TRandomSongFilter] of integer;
       SingButton, RollButton, ExitButton: integer; //interactions
+      procedure ChangeFilter(Filter: TRandomSongFilter);
       procedure FillSongList();
+      function FitsFilters(CheckedSong: TSong): boolean;
       function NextSong(): TSong;
       procedure Roll();
       procedure ShowSong(NewSong: TSong);
@@ -56,6 +63,7 @@ type
       procedure StartPreview();
       procedure StopPreview();
       procedure UnloadCover();
+      procedure UpdateFilters();
     public
       constructor Create; override;
       destructor Destroy; override;
@@ -73,9 +81,9 @@ uses
   sdl2,
   StrUtils,
   SysUtils,
+  UDataBase,
   UDisplay,
   UGraphic,
-  UIni,
   ULanguage,
   USkins,
   USongs,
@@ -88,8 +96,19 @@ const
   ROLL_FIRST_STEP = 45; //milliseconds, each step is slower than the previous one
   ROLL_STEP_INCREMENT = 14;
   VIDEO_FADE = 0.8; //seconds
+  FILTERS_PER_ROW = 3;
 
 constructor TScreenRandomSong.Create;
+var
+  Filter: TRandomSongFilter;
+
+  function AddFilterStatic(Static: TThemeStatic; const Button: TThemeButton): integer;
+  begin
+    Static.X := Static.X + Button.X;
+    Static.Y := Static.Y + Button.Y;
+    Result := Self.AddStatic(Static);
+  end;
+
 begin
   inherited Create;
 
@@ -107,6 +126,17 @@ begin
   Self.RollButton := High(Self.Interactions);
   Self.AddButton(UThemes.Theme.RandomSong.ButtonExit);
   Self.ExitButton := High(Self.Interactions);
+  Self.CountText := Self.AddText(UThemes.Theme.RandomSong.TextCount);
+  for Filter in TRandomSongFilter do
+  begin
+    Self.AddButton(UThemes.Theme.RandomSong.ButtonsFilters[Filter]);
+    Self.FilterButtons[Filter] := High(Self.Interactions);
+    Self.FilterOffStatics[Filter] := AddFilterStatic(UThemes.Theme.RandomSong.StaticFilterOff, UThemes.Theme.RandomSong.ButtonsFilters[Filter]);
+    Self.FilterOnStatics[Filter] := AddFilterStatic(UThemes.Theme.RandomSong.StaticFilterOn, UThemes.Theme.RandomSong.ButtonsFilters[Filter]);
+  end;
+  Self.SungSongs := TStringList.Create();
+  Self.SungSongs.Sorted := true; //to find them faster
+  Self.SungSongs.Duplicates := dupIgnore;
   Randomize();
 end;
 
@@ -115,14 +145,20 @@ begin
   Self.UnloadCover();
   Self.DefaultCover.Shared := false; //only the original is unloaded
   UTexture.Texture.UnLoadTexture(Self.DefaultCover);
+  Self.SungSongs.Free();
   inherited;
 end;
 
 function TScreenRandomSong.ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean;
+var
+  FirstFilter, LastFilter: integer;
 begin
   Result := true;
   if not PressedDown then
     Exit;
+
+  FirstFilter := Self.FilterButtons[Low(TRandomSongFilter)];
+  LastFilter := Self.FilterButtons[High(TRandomSongFilter)];
 
   case PressedKey of
     SDLK_ESCAPE, SDLK_BACKSPACE:
@@ -132,14 +168,34 @@ begin
         Self.Sing()
       else if Self.Interaction = Self.RollButton then
         Self.Roll()
+      else if Self.Interaction = Self.ExitButton then
+        Self.FadeTo(@UGraphic.ScreenMain, UMusic.SoundLib.Back)
       else
-        Self.FadeTo(@UGraphic.ScreenMain, UMusic.SoundLib.Back);
+        Self.ChangeFilter(TRandomSongFilter(Self.Interaction - FirstFilter));
     SDLK_SPACE, SDLK_R, SDLK_F4: //F4 is also the random song of the song selection
       Self.Roll();
-    SDLK_DOWN, SDLK_RIGHT:
+    SDLK_RIGHT:
       Self.InteractNext();
-    SDLK_UP, SDLK_LEFT:
+    SDLK_LEFT:
       Self.InteractPrev();
+    SDLK_DOWN: //rows: exit, sing and roll, two rows of filters
+      if Self.Interaction = Self.ExitButton then
+        Self.Interaction := Self.RollButton
+      else if Self.Interaction < FirstFilter then
+        Self.Interaction := FirstFilter + IfThen(Self.Interaction = Self.RollButton, FILTERS_PER_ROW - 1)
+      else if Self.Interaction + FILTERS_PER_ROW <= LastFilter then
+        Self.Interaction := Self.Interaction + FILTERS_PER_ROW
+      else
+        Self.Interaction := Self.ExitButton;
+    SDLK_UP:
+      if Self.Interaction = Self.ExitButton then
+        Self.Interaction := LastFilter
+      else if Self.Interaction < FirstFilter then
+        Self.Interaction := Self.ExitButton
+      else if Self.Interaction - FILTERS_PER_ROW >= FirstFilter then
+        Self.Interaction := Self.Interaction - FILTERS_PER_ROW
+      else
+        Self.Interaction := IfThen(Self.Interaction = FirstFilter, Self.SingButton, Self.RollButton);
   end;
 end;
 
@@ -150,6 +206,7 @@ begin
   UGraphic.ScreenSong.PrepareSing();
   UGraphic.ScreenSong.RefreshSongs();
   Self.CurrentVideo := nil;
+  Self.UpdateFilters();
   if //keep the song after choose players or microphones to sing it
     Assigned(Self.Song)
     and (Self.RollStep = 0)
@@ -169,7 +226,76 @@ begin
   UMusic.AudioPlayback.SetVolume(1.0);
 end;
 
-{ Shuffle all songs }
+{ Switch a filter and choose another song if the current one doesn't fit now }
+procedure TScreenRandomSong.ChangeFilter(Filter: TRandomSongFilter);
+begin
+  UMusic.AudioPlayback.PlaySound(UMusic.SoundLib.Option);
+  UIni.Ini.RandomSongFilters[Filter] := (UIni.Ini.RandomSongFilters[Filter] + 1)
+    mod IfThen(Filter = rsfNoOld, Length(UIni.IRandomSongYears), 2);
+  UIni.Ini.SaveRandomSongFilters();
+  Self.UpdateFilters();
+  SetLength(Self.SongList, 0);
+  if (Self.FittingSongs > 0) and (not Assigned(Self.Song) or not Self.FitsFilters(Self.Song)) then
+    Self.Roll();
+end;
+
+{ Refresh the buttons of the filters and the number of songs that fit them }
+procedure TScreenRandomSong.UpdateFilters();
+const
+  TEXTS: array[TRandomSongFilter] of string = ('NO_DUETS', 'NO_RAP', 'NO_OLD', 'NO_GERMAN', 'GERMAN_ENGLISH', 'NOT_SUNG');
+var
+  Filter: TRandomSongFilter;
+  Enabled: boolean;
+  I, Total: integer;
+begin
+  for Filter in TRandomSongFilter do
+  begin
+    Enabled := UIni.Ini.RandomSongFilters[Filter] > 0;
+    Self.Statics[Self.FilterOnStatics[Filter]].Visible := Enabled;
+    Self.Statics[Self.FilterOffStatics[Filter]].Visible := not Enabled;
+    if Enabled and (Filter = rsfNoOld) then
+      Self.Button[Self.FilterButtons[Filter]].Text[0].Text := Format(
+        ULanguage.Language.Translate('SING_RANDOM_SONG_MIN_YEAR'),
+        [UIni.IRandomSongYears[UIni.Ini.RandomSongFilters[Filter]]]
+      )
+    else
+      Self.Button[Self.FilterButtons[Filter]].Text[0].Text := ULanguage.Language.Translate('SING_RANDOM_SONG_' + TEXTS[Filter]);
+  end;
+
+  if UIni.Ini.RandomSongFilters[rsfNotSung] > 0 then
+    UDataBase.DataBase.ReadSungSongs(Self.SungSongs);
+
+  Total := 0;
+  Self.FittingSongs := 0;
+  for I := 0 to High(USongs.CatSongs.Song) do
+    if not USongs.CatSongs.Song[I].Main then
+    begin
+      Inc(Total);
+      if Self.FitsFilters(USongs.CatSongs.Song[I]) then
+        Inc(Self.FittingSongs);
+    end;
+  Self.Text[Self.CountText].Text := Format(ULanguage.Language.Translate('SING_RANDOM_SONG_COUNT'), [Self.FittingSongs, Total]);
+end;
+
+{ Songs without year or language always fit their filters }
+function TScreenRandomSong.FitsFilters(CheckedSong: TSong): boolean;
+var
+  Filter: TRandomSongFilter;
+begin
+  Result := true;
+  for Filter in TRandomSongFilter do
+    if Result and (UIni.Ini.RandomSongFilters[Filter] > 0) then
+      case Filter of
+        rsfNoDuets: Result := not CheckedSong.isDuet;
+        rsfNoRap: Result := not CheckedSong.IsRapSong();
+        rsfNoOld: Result := (CheckedSong.Year = 0) or (CheckedSong.Year >= UIni.IRandomSongYears[UIni.Ini.RandomSongFilters[Filter]]);
+        rsfNoGerman: Result := not CheckedSong.HasLanguage(['german', 'deutsch'], false);
+        rsfGermanEnglish: Result := CheckedSong.HasLanguage(['german', 'deutsch', 'english', 'englisch', 'unknown'], true);
+        rsfNotSung: Result := Self.SungSongs.IndexOf(CheckedSong.Artist + #9 + CheckedSong.Title) = -1;
+      end;
+end;
+
+{ Shuffle all songs that fit the filters }
 procedure TScreenRandomSong.FillSongList();
 var
   I, J, Current, Total: integer;
@@ -178,7 +304,7 @@ begin
   SetLength(Self.SongList, Self.SongListTotal);
   Total := 0;
   for I := 0 to High(USongs.CatSongs.Song) do
-    if not USongs.CatSongs.Song[I].Main then //categories are not songs
+    if not USongs.CatSongs.Song[I].Main and Self.FitsFilters(USongs.CatSongs.Song[I]) then //categories are not songs
     begin
       Self.SongList[Total] := I;
       Inc(Total);
@@ -212,7 +338,7 @@ begin
     begin
       Result := USongs.CatSongs.Song[Self.SongList[High(Self.SongList)]];
       SetLength(Self.SongList, High(Self.SongList));
-      if Result.Main then //possible if the songs were sorted again
+      if Result.Main or not Self.FitsFilters(Result) then //possible if the songs were sorted again or it has been sung
         Result := nil;
     end;
     if Assigned(Result) then
@@ -226,6 +352,9 @@ begin
     Exit;
 
   Self.StopPreview();
+  if (Length(Self.SongList) = 0) or (Self.SongListTotal <> Length(USongs.CatSongs.Song)) then
+    Self.FillSongList();
+
   Self.RollStep := ROLL_STEPS;
   Self.NextStepTime := 0;
 end;
@@ -344,20 +473,29 @@ begin
     if (Self.RollStep > 0) and (UGraphic.ScreenAct = 1) and (SDL_GetTicks() >= Self.NextStepTime) then
     begin
       Dec(Self.RollStep);
+      if Self.FittingSongs = 0 then
+        Self.RollStep := 0;
+
       NewSong := nil;
       if Self.RollStep = 0 then
         NewSong := Self.NextSong()
-      else if Length(USongs.CatSongs.Song) > 0 then //any song, without removing it from the list
-        NewSong := USongs.CatSongs.Song[Random(Length(USongs.CatSongs.Song))];
+      else if Length(Self.SongList) > 0 then //any song, without removing it from the list
+        NewSong := USongs.CatSongs.Song[Self.SongList[Random(Length(Self.SongList))]]
+      else //the filters have been changed while the dice was rolling
+        Self.FillSongList();
 
-      if not Assigned(NewSong) then //there are no songs with the current options
+      if Assigned(NewSong) then
       begin
-        Self.RollStep := 0;
+        if not NewSong.Main then
+          Self.ShowSong(NewSong);
+      end
+      else if (Self.RollStep = 0) and (Length(USongs.CatSongs.Song) > 0) then
+        UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_RANDOM_SONG_NO_MATCH'))
+      else if Self.RollStep = 0 then //there are no songs with the current options
+      begin
         UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('ERROR_NO_SONGS'));
         Self.FadeTo(@UGraphic.ScreenMain);
-      end
-      else if not NewSong.Main then
-        Self.ShowSong(NewSong);
+      end;
 
       Self.NextStepTime := SDL_GetTicks() + ROLL_FIRST_STEP + (ROLL_STEPS - Self.RollStep) * ROLL_STEP_INCREMENT;
       Self.PreviewPending := (Self.RollStep = 0) and Assigned(NewSong);

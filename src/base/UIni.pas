@@ -1198,6 +1198,19 @@ begin
   WebCamBrightness := ReadArrayIndex(IWebcamBrightness, IniFile, 'Webcam', 'Brightness', IGNORE_INDEX, '0');
   WebCamEffect := IniFile.ReadInteger('Webcam', 'Effect', 0);
 
+  if not IniFile.SectionExists('Profiles') then //older versions didn't have profiles, so keep the players with their own name as the first ones
+  begin
+    for I := 0 to IMaxPlayerCount - 1 do
+      if (Trim(Self.Name[I]) <> '') and (Self.Name[I] <> 'Player' + IntToStr(I + 1)) then
+        IniFile.WriteString(
+          'Profiles',
+          'Profile' + IntToStr(I + 1),
+          StringReplace(Self.Name[I], '|', '', [rfReplaceAll]) + '|' + IntToStr(Self.PlayerColor[I] - 1) + '|' + IntToStr(Self.PlayerLevel[I]) + '|' + Self.PlayerAvatar[I]
+        );
+    if IniFile.SectionExists('Profiles') and not Filename.IsReadOnly() then
+      IniFile.UpdateFile();
+  end;
+
   for I := 0 to MaxProfiles do
   begin
       ProfilesColors[I] := Self.GetDefaultPlayerColor(0) - 1;

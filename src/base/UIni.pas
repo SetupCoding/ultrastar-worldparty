@@ -1116,7 +1116,7 @@ begin
   Self.VideoEnabled := ReadArrayIndex(Switch, IniFile, 'Graphics', 'VideoEnabled', 1);
   Self.ClickAssist := ReadArrayIndex(Switch, IniFile, 'Sound', 'ClickAssist', IGNORE_INDEX, 'Off');
   Self.BeatClick := ReadArrayIndex(Switch, IniFile, 'Sound', 'BeatClick', 0);
-  MusicVolume := ReadArrayIndex(Percentage, IniFile, 'Sound', 'BackgroundMusic', 2);
+  MusicVolume := ReadArrayIndex(Percentage, IniFile, 'Sound', 'BackgroundMusic', 1);
   Self.SavePlayback := ReadArrayIndex(Switch, IniFile, 'Sound', 'SavePlayback', 0);
 
   // AudioOutputBufferSize

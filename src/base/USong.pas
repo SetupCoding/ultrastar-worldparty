@@ -154,7 +154,7 @@ type
 
     constructor Create(); overload;
     constructor Create(const aFileName : IPath); overload;
-    function HasLanguage(const Languages: array of string; All: boolean): boolean;
+    function HasLanguage(const Languages: TUTF8StringDynArray; All: boolean): boolean;
     function IsRapSong(): boolean;
     function Analyse(DuetChange: boolean = false): boolean;
     procedure SetMedleyMode();
@@ -323,18 +323,18 @@ begin
   Result := false;
 end;
 
-{ Check if any language of the song is in the list (All = false) or if all of them are (All = true). Names must be in lower case }
-function TSong.HasLanguage(const Languages: array of string; All: boolean): boolean;
+{ Check if any language of the song is in the list (All = false) or if all of them are (All = true) }
+function TSong.HasLanguage(const Languages: TUTF8StringDynArray; All: boolean): boolean;
 var
   I: integer;
   Found: boolean;
-  Part: string;
+  Part: UTF8String;
 begin
-  for Part in LowerCase(Self.Language).Split([',', ';', '/', '&']) do
+  for Part in SplitUTF8String(Self.Language, [',', ';', '/', '&']) do
   begin
     Found := false;
     for I := 0 to High(Languages) do
-      Found := Found or StartsStr(Languages[I], Trim(Part));
+      Found := Found or UTF8StartsText(Languages[I], Part);
 
     if Found <> All then
       Exit(Found);

@@ -29,6 +29,7 @@ interface
 
 uses
   Classes,
+  UCommon,
   UIni,
   UMenu,
   UMusic,
@@ -48,6 +49,7 @@ type
       CurrentVideo: IVideo;
       VideoTime: real; //for the fade between cover and video
       DefaultCover: TTexture;
+      OwnLanguages, OwnLanguagesEnglish: TUTF8StringDynArray; //names of the language of the game in the songs, the second one also with English
       SungSongs: TStringList; //only filled if its filter is enabled
       FittingSongs: integer; //number of songs that fit the filters
       CoverStatic, ArtistText, TitleText, DetailsText, CountText: integer;
@@ -242,24 +244,37 @@ end;
 { Refresh the buttons of the filters and the number of songs that fit them }
 procedure TScreenRandomSong.UpdateFilters();
 const
-  TEXTS: array[TRandomSongFilter] of string = ('NO_DUETS', 'NO_RAP', 'NO_OLD', 'NO_GERMAN', 'GERMAN_ENGLISH', 'NOT_SUNG');
+  TEXTS: array[TRandomSongFilter] of string = ('NO_DUETS', 'NO_RAP', 'NO_OLD', 'NO_LANGUAGE', 'LANGUAGE_ENGLISH', 'NOT_SUNG');
 var
   Filter: TRandomSongFilter;
   Enabled: boolean;
   I, Total: integer;
+  FilterText, LanguageName, Names: UTF8String;
 begin
+  LanguageName := ULanguage.Language.Translate('LANGUAGE');
+  Names := LanguageName + ',' + ULanguage.Language.Translate('LANGUAGE_SONG_NAMES');
+  Self.OwnLanguages := UCommon.SplitUTF8String(Names, [',']);
+  Self.OwnLanguagesEnglish := UCommon.SplitUTF8String(Names + ',English,Englisch,Unknown', [',']);
+
   for Filter in TRandomSongFilter do
   begin
     Enabled := UIni.Ini.RandomSongFilters[Filter] > 0;
     Self.Statics[Self.FilterOnStatics[Filter]].Visible := Enabled;
     Self.Statics[Self.FilterOffStatics[Filter]].Visible := not Enabled;
     if Enabled and (Filter = rsfNoOld) then
-      Self.Button[Self.FilterButtons[Filter]].Text[0].Text := Format(
+      FilterText := Format(
         ULanguage.Language.Translate('SING_RANDOM_SONG_MIN_YEAR'),
         [UIni.IRandomSongYears[UIni.Ini.RandomSongFilters[Filter]]]
       )
+    else if (Filter = rsfOwnLanguageEnglish) and (ULanguage.Language.Translate('LANGUAGE_ISO_CODE') = 'en') then
+      FilterText := ULanguage.Language.Translate('SING_RANDOM_SONG_ONLY_ENGLISH')
     else
-      Self.Button[Self.FilterButtons[Filter]].Text[0].Text := ULanguage.Language.Translate('SING_RANDOM_SONG_' + TEXTS[Filter]);
+      FilterText := ULanguage.Language.Translate('SING_RANDOM_SONG_' + TEXTS[Filter]);
+
+    I := Pos('%s', FilterText);
+    if I > 0 then //Format would lose the characters of other alphabets
+      FilterText := Copy(FilterText, 1, I - 1) + LanguageName + Copy(FilterText, I + 2, Length(FilterText));
+    Self.Button[Self.FilterButtons[Filter]].Text[0].Text := FilterText;
   end;
 
   if UIni.Ini.RandomSongFilters[rsfNotSung] > 0 then
@@ -289,8 +304,8 @@ begin
         rsfNoDuets: Result := not CheckedSong.isDuet;
         rsfNoRap: Result := not CheckedSong.IsRapSong();
         rsfNoOld: Result := (CheckedSong.Year = 0) or (CheckedSong.Year >= UIni.IRandomSongYears[UIni.Ini.RandomSongFilters[Filter]]);
-        rsfNoGerman: Result := not CheckedSong.HasLanguage(['german', 'deutsch'], false);
-        rsfGermanEnglish: Result := CheckedSong.HasLanguage(['german', 'deutsch', 'english', 'englisch', 'unknown'], true);
+        rsfNoOwnLanguage: Result := not CheckedSong.HasLanguage(Self.OwnLanguages, false);
+        rsfOwnLanguageEnglish: Result := CheckedSong.HasLanguage(Self.OwnLanguagesEnglish, true);
         rsfNotSung: Result := Self.SungSongs.IndexOf(CheckedSong.Artist + #9 + CheckedSong.Title) = -1;
       end;
 end;

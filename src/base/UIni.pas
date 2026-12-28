@@ -82,7 +82,7 @@ type
 
   TVisualizerOption      = (voOff, voWhenNoVideo, voWhenNoVideoAndImage, voOn);
   TBackgroundMusicOption = (bmoOff, bmoOn);
-  TRandomSongFilter = (rsfNoDuets, rsfNoRap, rsfNoOld, rsfNoGerman, rsfGermanEnglish, rsfNotSung);
+  TRandomSongFilter = (rsfNoDuets, rsfNoRap, rsfNoOld, rsfNoOwnLanguage, rsfOwnLanguageEnglish, rsfNotSung);
   TSongMenuMode = (smRoulette, smChessboard, smCarousel, smSlotMachine, smSlide, smList, smCompactList, smMosaic, smAllSongs); //smAllSongs is not an option, it has its own button in the main menu
 
   TIni = class
@@ -404,7 +404,7 @@ const
   DefaultPlayerColorNames: array[0..IMaxPlayerCount - 1] of UTF8String = ('DodgerBlue', 'Red', 'LimeGreen', 'Yellow', 'Magenta', 'Orange');
 
   IRandomSongYears: array[0..4] of integer = (0, 1980, 1990, 2000, 2010);
-  RandomSongFilterNames: array[TRandomSongFilter] of string = ('NoDuets', 'NoRap', 'MinYear', 'NoGerman', 'OnlyGermanEnglish', 'NotSung');
+  RandomSongFilterNames: array[TRandomSongFilter] of string = ('NoDuets', 'NoRap', 'MinYear', 'NoOwnLanguage', 'OnlyOwnLanguageEnglish', 'NotSung');
 
   //for lyric colors
   ILine:                      array[0..2] of UTF8String = ('Sing', 'Top', 'Bottom');
